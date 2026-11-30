@@ -4,11 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CheckIn;
+use App\Services\CheckInService;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class CheckInController extends Controller
 {
+    public function __construct(private CheckInService $checkInService)
+    {
+    }
+
     public function index(Request $request)
     {
         $tenant = $request->user()->tenant;
@@ -17,26 +21,13 @@ class CheckInController extends Controller
             return response()->json(['data' => []], 200);
         }
 
-        return response()->json(
-            CheckIn::with('room:id,room_number,room_type')
-                ->where('tenant_id', $tenant->id)
-                ->latest('check_in_date')
-                ->get(),
-            200
-        );
+        return response()->json($this->checkInService->forTenant($tenant), 200);
     }
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'tenant_id'      => ['required', 'exists:tenants,id'],
-            'room_id'        => ['required', 'exists:rooms,id'],
-            'check_in_date'  => ['required', 'date'],
-            'check_out_date' => ['nullable', 'date', 'after_or_equal:check_in_date'],
-            'status'         => ['required', Rule::in(CheckIn::STATUSES)],
-        ]);
-
-        $checkIn = CheckIn::create($validated);
+        $data = $this->checkInService->validatedApiStore($request->all());
+        $checkIn = $this->checkInService->createForApi($data);
 
         return response()->json([
             'message'  => 'Check-in record created successfully',
@@ -50,20 +41,13 @@ class CheckInController extends Controller
             return response()->json(['message' => 'Not allowed to view this record.'], 403);
         }
 
-        return response()->json($checkIn->load(['tenant:id,name', 'room:id,room_number,room_type']), 200);
+        return response()->json($this->checkInService->show($checkIn), 200);
     }
 
     public function update(Request $request, CheckIn $checkIn)
     {
-        $validated = $request->validate([
-            'tenant_id'      => ['sometimes', 'exists:tenants,id'],
-            'room_id'        => ['sometimes', 'exists:rooms,id'],
-            'check_in_date'  => ['sometimes', 'date'],
-            'check_out_date' => ['sometimes', 'nullable', 'date', 'after_or_equal:check_in_date'],
-            'status'         => ['sometimes', Rule::in(CheckIn::STATUSES)],
-        ]);
-
-        $checkIn->update($validated);
+        $data = $this->checkInService->validatedApiUpdate($request->all());
+        $this->checkInService->updateForApi($checkIn, $data);
 
         return response()->json([
             'message'  => 'Check-in record updated successfully',
@@ -73,7 +57,7 @@ class CheckInController extends Controller
 
     public function destroy(CheckIn $checkIn)
     {
-        $checkIn->delete();
+        $this->checkInService->destroyForApi($checkIn);
 
         return response()->json(['message' => 'Check-in record deleted successfully'], 200);
     }

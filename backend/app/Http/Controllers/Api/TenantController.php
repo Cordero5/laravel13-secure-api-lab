@@ -3,29 +3,26 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Room;
 use App\Models\Tenant;
-use App\Models\User;
+use App\Services\TenantService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Validator;
 
 class TenantController extends Controller
 {
+    public function __construct(private TenantService $tenantService)
+    {
+    }
+
     /**
      * The signed-in tenant's own profile, with their assigned room.
      */
     public function me(Request $request)
     {
-        // The dashboard draws a bed-occupancy meter for the assigned room, and
-        // occupancy is a derived accessor, so ask for it on this instance only.
-        $tenant = $request->user()->tenant;
+        $tenant = $this->tenantService->me($request->user());
 
         if (!$tenant) {
             return response()->json(['message' => 'No tenant profile linked to this account.'], 404);
         }
-
-        $tenant->load(['room', 'payments', 'checkIns.room']);
-        $tenant->room?->append(['occupancy', 'available_slots', 'is_full']);
 
         return response()->json($tenant, 200);
     }
@@ -36,15 +33,12 @@ class TenantController extends Controller
      */
     public function index(Request $request)
     {
-        return response()->json(
-            Tenant::with('room')->orderBy('name')->get(),
-            200
-        );
+        return response()->json($this->tenantService->all(), 200);
     }
 
     public function show(Request $request, Tenant $tenant)
     {
-        return response()->json($tenant->load(['room', 'payments', 'checkIns.room']), 200);
+        return response()->json($this->tenantService->show($tenant), 200);
     }
 
     /**
@@ -57,13 +51,8 @@ class TenantController extends Controller
             return response()->json(['message' => 'Not allowed to edit this record.'], 403);
         }
 
-        $validated = $request->validate([
-            'name'  => ['sometimes', 'string', 'max:100'],
-            'email' => ['sometimes', 'email', 'max:120'],
-            'phone' => ['sometimes', 'string', 'max:30'],
-        ]);
-
-        $tenant->update($validated);
+        $data = $this->tenantService->validatedProfileUpdate($request->all());
+        $this->tenantService->update($tenant, $data);
 
         return response()->json([
             'message' => 'Profile updated successfully',
@@ -78,21 +67,16 @@ class TenantController extends Controller
      */
     public function store(Request $request)
     {
-        $data = $this->validated($request);
+        $data = $this->tenantService->validated($request->all());
+        $result = $this->tenantService->createForApi($data);
 
-        $user = User::where('email', $data['email'])->first();
-
-        if ($user && Tenant::where('user_id', $user->id)->exists()) {
-            return response()->json([
-                'message' => 'That account already has a tenant record. Edit it instead of adding a duplicate.',
-            ], 409);
+        if ($result['conflict']) {
+            return response()->json(['message' => $result['conflict']], 409);
         }
 
-        $tenant = Tenant::create($data + ['user_id' => $user?->id]);
-
         return response()->json([
-            'message' => "Tenant {$tenant->name} registered successfully.",
-            'tenant'  => $tenant->load('room'),
+            'message' => "Tenant {$result['tenant']->name} registered successfully.",
+            'tenant'  => $result['tenant']->load('room'),
         ], 201);
     }
 
@@ -103,55 +87,10 @@ class TenantController extends Controller
     public function destroy(Tenant $tenant)
     {
         $name = $tenant->name;
-        $tenant->deleteWithAccount();
+        $this->tenantService->destroy($tenant);
 
         return response()->json([
             'message' => "Tenant {$name} deleted successfully.",
         ], 200);
-    }
-
-    /**
-     * Same rules as the admin panel, including the capacity check that keeps a
-     * room from taking more tenants than it has beds for.
-     */
-    private function validated(Request $request, ?Tenant $editing = null): array
-    {
-        $validator = Validator::make(
-            $request->all(),
-            [
-                'name'    => ['required', 'string', 'max:100'],
-                'email'   => ['required', 'email', 'max:120'],
-                'phone'   => ['required', 'string', 'max:30'],
-                'room_id' => ['nullable', 'integer', 'exists:rooms,id'],
-            ],
-            [
-                'name.required'  => 'Full name is required.',
-                'email.required' => 'Email address is required.',
-                'phone.required' => 'Contact number is required.',
-            ]
-        );
-
-        $validator->after(function ($validator) use ($request, $editing) {
-            $roomId = $request->input('room_id');
-
-            if (!$roomId) {
-                return;
-            }
-
-            $room = Room::find((int) $roomId);
-
-            if (!$room) {
-                return;
-            }
-
-            if (!$room->hasFreeSlot($editing?->id)) {
-                $validator->errors()->add(
-                    'room_id',
-                    "Room {$room->room_number} is full (capacity {$room->capacity}). Free a slot or choose another room."
-                );
-            }
-        });
-
-        return $validator->validate();
     }
 }
