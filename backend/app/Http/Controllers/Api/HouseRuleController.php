@@ -4,27 +4,24 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HouseRule;
+use App\Services\HouseRuleService;
 use Illuminate\Http\Request;
 
 class HouseRuleController extends Controller
 {
+    public function __construct(private HouseRuleService $houseRuleService)
+    {
+    }
+
     public function index()
     {
-        return response()->json(
-            HouseRule::where('is_active', true)->orderBy('title')->get(),
-            200
-        );
+        return response()->json($this->houseRuleService->active(), 200);
     }
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'title'       => ['required', 'string', 'max:150'],
-            'description' => ['required', 'string', 'max:5000'],
-            'is_active'   => ['nullable', 'boolean'],
-        ]);
-
-        $rule = HouseRule::create($validated);
+        $data = $this->houseRuleService->validatedApi($request->all());
+        $rule = $this->houseRuleService->create($data);
 
         return response()->json([
             'message'    => 'House rule created successfully',
@@ -39,13 +36,8 @@ class HouseRuleController extends Controller
 
     public function update(Request $request, HouseRule $houseRule)
     {
-        $validated = $request->validate([
-            'title'       => ['sometimes', 'string', 'max:150'],
-            'description' => ['sometimes', 'string', 'max:5000'],
-            'is_active'   => ['sometimes', 'boolean'],
-        ]);
-
-        $houseRule->update($validated);
+        $data = $this->houseRuleService->validatedApi($request->all(), true);
+        $this->houseRuleService->update($houseRule, $data);
 
         return response()->json([
             'message'    => 'House rule updated successfully',
@@ -55,7 +47,7 @@ class HouseRuleController extends Controller
 
     public function destroy(HouseRule $houseRule)
     {
-        $houseRule->delete();
+        $this->houseRuleService->destroy($houseRule);
 
         return response()->json(['message' => 'House rule deleted successfully'], 200);
     }

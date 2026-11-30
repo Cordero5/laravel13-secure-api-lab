@@ -3,28 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\Room;
+use App\Services\RoomService;
 
 class HouseController extends Controller
 {
+    public function __construct(private RoomService $roomService)
+    {
+    }
+
     public function rooms()
     {
         $rooms = Room::withCount('tenants')
             ->orderBy('room_number')
             ->get()
-            ->map(static function (Room $room) {
-                $capacity = max((int) $room->capacity, 1);
-                $occupancy = (int) $room->tenants_count;
-
-                return [
-                    'room_number' => $room->room_number,
-                    'room_type' => $room->room_type,
-                    'price' => $room->price,
-                    'capacity' => $capacity,
-                    'occupancy' => $occupancy,
-                    'available_slots' => max($capacity - $occupancy, 0),
-                    'is_full' => $occupancy >= $capacity,
-                ];
-            });
+            ->map(fn (Room $room) => $this->roomService->presentCompact($room));
 
         return view('house.rooms', compact('rooms'));
     }

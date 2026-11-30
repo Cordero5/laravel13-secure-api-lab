@@ -4,34 +4,28 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
+use App\Services\AnnouncementService;
 use Illuminate\Http\Request;
 
 class AnnouncementController extends Controller
 {
+    public function __construct(private AnnouncementService $announcementService)
+    {
+    }
+
     /**
      * Announcements already due, newest first. A future published_at is
      * treated as scheduled and stays hidden from the mobile app.
      */
     public function index()
     {
-        return response()->json(
-            Announcement::whereNotNull('published_at')
-                ->where('published_at', '<=', now())
-                ->orderByDesc('published_at')
-                ->get(),
-            200
-        );
+        return response()->json($this->announcementService->due(), 200);
     }
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'title'        => ['required', 'string', 'max:150'],
-            'content'      => ['required', 'string', 'max:5000'],
-            'published_at' => ['nullable', 'date'],
-        ]);
-
-        $announcement = Announcement::create($validated);
+        $data = $this->announcementService->validated($request->all());
+        $announcement = $this->announcementService->create($data);
 
         return response()->json([
             'message'      => 'Announcement created successfully',
@@ -46,13 +40,8 @@ class AnnouncementController extends Controller
 
     public function update(Request $request, Announcement $announcement)
     {
-        $validated = $request->validate([
-            'title'        => ['sometimes', 'string', 'max:150'],
-            'content'      => ['sometimes', 'string', 'max:5000'],
-            'published_at' => ['sometimes', 'nullable', 'date'],
-        ]);
-
-        $announcement->update($validated);
+        $data = $this->announcementService->validated($request->all(), true);
+        $this->announcementService->update($announcement, $data);
 
         return response()->json([
             'message'      => 'Announcement updated successfully',
@@ -62,7 +51,7 @@ class AnnouncementController extends Controller
 
     public function destroy(Announcement $announcement)
     {
-        $announcement->delete();
+        $this->announcementService->destroy($announcement);
 
         return response()->json(['message' => 'Announcement deleted successfully'], 200);
     }

@@ -3,9 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Payment;
-use App\Models\Room;
-use App\Models\Tenant;
+use App\Services\DashboardService;
+use App\Services\RoomService;
 use Illuminate\Http\Request;
 
 /**
@@ -19,24 +18,22 @@ use Illuminate\Http\Request;
  */
 class AuthorizationController extends Controller
 {
+    public function __construct(
+        private DashboardService $dashboardService,
+        private RoomService $roomService,
+    ) {
+    }
+
     /**
      * Admin-only view of the whole house.
      */
     public function overview(Request $request)
     {
-        $rooms = Room::withCount('tenants')->get();
-
         return response()->json([
             'message' => 'Welcome, Administrator',
             'access'  => 'admin',
             'granted_to' => $request->user()->email,
-            'house' => [
-                'rooms' => $rooms->count(),
-                'occupied_rooms' => $rooms->filter->is_full->count(),
-                'tenants' => Tenant::count(),
-                'collected' => (float) Payment::where('status', 'paid')->sum('amount'),
-                'outstanding' => (float) Payment::whereIn('status', ['pending', 'overdue'])->sum('amount'),
-            ],
+            'house' => $this->dashboardService->overview(),
         ]);
     }
 
@@ -68,11 +65,7 @@ class AuthorizationController extends Controller
         return response()->json([
             'message' => 'Room list is open to staff and boarders',
             'access'  => $request->user()->role,
-            // occupancy is a derived accessor, so ask for it explicitly on
-            // this collection instead of appending it model-wide.
-            'rooms' => Room::orderBy('room_number')->get()->append([
-                'occupancy', 'available_slots', 'is_full',
-            ])->makeHidden(['created_at', 'updated_at', 'deleted_at']),
+            'rooms' => $this->roomService->allPresented(),
         ]);
     }
 }
